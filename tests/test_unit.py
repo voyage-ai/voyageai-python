@@ -9,7 +9,7 @@ import json
 import logging
 import pickle
 import shutil
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
@@ -1025,3 +1025,33 @@ class TestBaseClientConfig:
             with pytest.warns(match="Failed to load"):
                 with pytest.raises(HfHubHTTPError):
                     _get_client_config("nonexistent-model-xyz-12345")
+
+
+# ---------------------------------------------------------------------------
+# max_retries counts retries, not total attempts
+# ---------------------------------------------------------------------------
+
+
+class TestMaxRetries:
+    @pytest.mark.parametrize("max_retries", [0, 1, 2, 3])
+    def test_sync_client_attempts(self, max_retries):
+        client = voyageai.Client(api_key="test", max_retries=max_retries)
+        with patch.object(
+            voyageai.Embedding, "create", side_effect=error.RateLimitError("rate limited")
+        ) as mock_create:
+            with patch("tenacity.nap.time.sleep"):
+                with pytest.raises(error.RateLimitError):
+                    client.embed(["hi"], model="voyage-3")
+        assert mock_create.call_count == max_retries + 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("max_retries", [0, 1, 2, 3])
+    async def test_async_client_attempts(self, max_retries):
+        client = voyageai.AsyncClient(api_key="test", max_retries=max_retries)
+        with patch.object(
+            voyageai.Embedding, "acreate", side_effect=error.RateLimitError("rate limited")
+        ) as mock_acreate:
+            with patch("asyncio.sleep", new=AsyncMock()):
+                with pytest.raises(error.RateLimitError):
+                    await client.embed(["hi"], model="voyage-3")
+        assert mock_acreate.call_count == max_retries + 1
