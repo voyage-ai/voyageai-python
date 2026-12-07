@@ -54,7 +54,7 @@ class Client(_BaseClient):
     def _make_retry_controller(self) -> Retrying:
         return Retrying(
             reraise=True,
-            stop=stop_after_attempt(self.max_retries),
+            stop=stop_after_attempt(self.max_retries + 1),
             wait=wait_exponential_jitter(initial=1, max=16),
             retry=(
                 retry_if_exception_type(RateLimitError)
