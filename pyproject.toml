@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "voyageai"
-version = "0.6.0"
+version = "0.6.1"
 description = ""
 authors = ["Yujie Qian <yujieq@voyageai.com>"]
 license = "MIT"
