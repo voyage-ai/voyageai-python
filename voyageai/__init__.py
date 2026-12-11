@@ -20,10 +20,10 @@ VOYAGE_EMBED_BATCH_SIZE = 128
 VOYAGE_EMBED_DEFAULT_MODEL = "voyage-2"
 
 from voyageai.api_resources import (
-    ContextualizedEmbedding,
-    Embedding,
-    MultimodalEmbedding,
-    Reranking,
+    ContextualizedEmbedding as ContextualizedEmbedding,
+    Embedding as Embedding,
+    MultimodalEmbedding as MultimodalEmbedding,
+    Reranking as Reranking,
 )
 
 # Bind the ``error`` submodule onto the package eagerly and explicitly. Without
@@ -31,16 +31,16 @@ from voyageai.api_resources import (
 # submodule's import, which made late-bound ``voyageai.error.X`` accesses during
 # module load order-dependent and could raise AttributeError (issue #42).
 from voyageai import error
-from voyageai.chunking import default_chunk_fn
-from voyageai.client import Client
-from voyageai.client_async import AsyncClient
+from voyageai.chunking import default_chunk_fn as default_chunk_fn
+from voyageai.client import Client as Client
+from voyageai.client_async import AsyncClient as AsyncClient
 from voyageai.embeddings_utils import (
-    aget_embedding,
-    aget_embeddings,
-    get_embedding,
-    get_embeddings,
+    aget_embedding as aget_embedding,
+    aget_embeddings as aget_embeddings,
+    get_embedding as get_embedding,
+    get_embeddings as get_embeddings,
 )
-from voyageai.version import VERSION
+from voyageai.version import VERSION as VERSION
 
 
 def __getattr__(name: str):
