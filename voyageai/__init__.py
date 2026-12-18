@@ -34,6 +34,7 @@ from voyageai import error
 from voyageai.chunking import default_chunk_fn
 from voyageai.client import Client
 from voyageai.client_async import AsyncClient
+from voyageai.cloud.aws.client import AsyncSageMakerClient, SageMakerClient
 from voyageai.embeddings_utils import (
     aget_embedding,
     aget_embeddings,

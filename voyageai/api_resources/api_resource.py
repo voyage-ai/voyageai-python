@@ -21,9 +21,12 @@ class APIResource(VoyageResponse):
         base_url=None,
         **params,
     ):
+        # A provider transport (voyageai.cloud) routes the call to another backend.
+        transport = params.pop("transport", None)
         requestor = api_requestor.APIRequestor(
             api_key,
             base_url,
+            transport=transport,
         )
 
         url = cls.class_url()

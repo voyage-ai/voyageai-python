@@ -15,6 +15,7 @@ from voyageai.chunking import (
     apply_chunking,
     validate_and_normalize_contextualized_inputs,
 )
+from voyageai.cloud.providers import Provider
 from voyageai.error import (
     APIConnectionError,
     RateLimitError,
@@ -40,6 +41,10 @@ class Client(_BaseClient):
         max_retries (int): Maximum number of retries if API call fails.
         timeout (float): Timeout in seconds.
         base_url (str): Base URL for the API endpoint.
+        provider (voyageai.cloud.Provider): Keyword-only. A cloud provider that
+            routes calls to another backend (e.g. ``SageMakerProvider``). Defaults
+            to the one named by ``VOYAGE_CLOUD_PROVIDER``; without it, every call
+            goes to the Voyage API.
     """
 
     def __init__(
@@ -48,8 +53,10 @@ class Client(_BaseClient):
         max_retries: int = 0,
         timeout: Optional[float] = None,
         base_url: Optional[str] = None,
+        *,
+        provider: Optional[Provider] = None,
     ) -> None:
-        super().__init__(api_key, max_retries, timeout, base_url)
+        super().__init__(api_key, max_retries, timeout, base_url, provider=provider)
 
     def _make_retry_controller(self) -> Retrying:
         return Retrying(
@@ -92,8 +99,8 @@ class Client(_BaseClient):
                 output_dimension=output_dimension,
             )
 
-        # API models require an API key
-        self._require_api_key()
+        # Route first: provider calls need no API key, Voyage API calls do.
+        params = self._prepare_call(model)
 
         response = None
         for attempt in self._make_retry_controller():
@@ -105,7 +112,7 @@ class Client(_BaseClient):
                     truncation=truncation,
                     output_dtype=output_dtype,
                     output_dimension=output_dimension,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -126,7 +133,7 @@ class Client(_BaseClient):
         chunk_size: Optional[int] = None,
         chunk_overlap: Optional[int] = None,
     ) -> ContextualizedEmbeddingsObject:
-        self._require_api_key()
+        params = self._prepare_call(model)
 
         normalized_inputs, extra_kwargs = validate_and_normalize_contextualized_inputs(
             inputs=inputs,
@@ -151,7 +158,7 @@ class Client(_BaseClient):
                     output_dtype=output_dtype,
                     output_dimension=output_dimension,
                     **extra_kwargs,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -172,7 +179,7 @@ class Client(_BaseClient):
         top_k: Optional[int] = None,
         truncation: bool = True,
     ) -> RerankingObject:
-        self._require_api_key()
+        params = self._prepare_call(model)
 
         response = None
         for attempt in self._make_retry_controller():
@@ -183,7 +190,7 @@ class Client(_BaseClient):
                     model=model,
                     top_k=top_k,
                     truncation=truncation,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -201,7 +208,7 @@ class Client(_BaseClient):
         output_dtype: Optional[str] = None,
         output_dimension: Optional[int] = None,
     ) -> MultimodalEmbeddingsObject:
-        self._require_api_key()
+        params = self._prepare_call(model)
 
         response = None
         for attempt in self._make_retry_controller():
@@ -215,7 +222,7 @@ class Client(_BaseClient):
                         output_dtype=output_dtype,
                         output_dimension=output_dimension,
                     ).model_dump(),
-                    **self._params,
+                    **params,
                 )
 
         if response is None:

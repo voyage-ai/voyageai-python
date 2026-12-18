@@ -1,6 +1,7 @@
 import asyncio
+import time
 import warnings
-from typing import Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from PIL.Image import Image
 from tenacity import (
@@ -16,6 +17,8 @@ from voyageai.chunking import (
     apply_chunking,
     validate_and_normalize_contextualized_inputs,
 )
+from voyageai.cloud.deadline import acall_with_deadline
+from voyageai.cloud.providers import Provider, ProviderResolutionError, Transport
 from voyageai.error import (
     APIConnectionError,
     RateLimitError,
@@ -41,6 +44,10 @@ class AsyncClient(_BaseClient):
         max_retries (int): Maximum number of retries if API call fails.
         timeout (float): Timeout in seconds.
         base_url (str): Base URL for the API endpoint.
+        provider (voyageai.cloud.Provider): Keyword-only. A cloud provider that
+            routes calls to another backend (e.g. ``SageMakerProvider``). Defaults
+            to the one named by ``VOYAGE_CLOUD_PROVIDER``; without it, every call
+            goes to the Voyage API.
     """
 
     def __init__(
@@ -49,8 +56,27 @@ class AsyncClient(_BaseClient):
         max_retries: int = 0,
         timeout: Optional[float] = None,
         base_url: Optional[str] = None,
+        *,
+        provider: Optional[Provider] = None,
     ) -> None:
-        super().__init__(api_key, max_retries, timeout, base_url)
+        super().__init__(api_key, max_retries, timeout, base_url, provider=provider)
+
+    async def _aroute(self, model: str) -> Optional[Transport]:
+        """Async :meth:`_route`: resolution may run blocking discovery I/O, so it
+        runs off the event loop."""
+        if self._provider is None or is_local_model(model):
+            return None
+        provider = self._provider
+        try:
+            return await acall_with_deadline(lambda: provider.resolve(model), self._timeout)
+        except ProviderResolutionError as e:
+            return self._fallback_or_raise(model, e)
+
+    async def _aprepare_call(self, model: str) -> Dict[str, Any]:
+        """Async :meth:`_prepare_call`."""
+        start = time.monotonic()
+        transport = await self._aroute(model)
+        return self._call_params(transport, time.monotonic() - start)
 
     def _make_retry_controller(self) -> AsyncRetrying:
         return AsyncRetrying(
@@ -94,8 +120,8 @@ class AsyncClient(_BaseClient):
                 output_dimension=output_dimension,
             )
 
-        # API models require an API key
-        self._require_api_key()
+        # Route first: provider calls need no API key, Voyage API calls do.
+        params = await self._aprepare_call(model)
 
         response = None
         async for attempt in self._make_retry_controller():
@@ -107,7 +133,7 @@ class AsyncClient(_BaseClient):
                     truncation=truncation,
                     output_dtype=output_dtype,
                     output_dimension=output_dimension,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -128,7 +154,7 @@ class AsyncClient(_BaseClient):
         chunk_size: Optional[int] = None,
         chunk_overlap: Optional[int] = None,
     ) -> ContextualizedEmbeddingsObject:
-        self._require_api_key()
+        params = await self._aprepare_call(model)
 
         normalized_inputs, extra_kwargs = validate_and_normalize_contextualized_inputs(
             inputs=inputs,
@@ -153,7 +179,7 @@ class AsyncClient(_BaseClient):
                     output_dtype=output_dtype,
                     output_dimension=output_dimension,
                     **extra_kwargs,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -174,7 +200,7 @@ class AsyncClient(_BaseClient):
         top_k: Optional[int] = None,
         truncation: bool = True,
     ) -> RerankingObject:
-        self._require_api_key()
+        params = await self._aprepare_call(model)
 
         response = None
         async for attempt in self._make_retry_controller():
@@ -185,7 +211,7 @@ class AsyncClient(_BaseClient):
                     model=model,
                     top_k=top_k,
                     truncation=truncation,
-                    **self._params,
+                    **params,
                 )
 
         if response is None:
@@ -203,7 +229,7 @@ class AsyncClient(_BaseClient):
         output_dtype: Optional[str] = None,
         output_dimension: Optional[int] = None,
     ) -> MultimodalEmbeddingsObject:
-        self._require_api_key()
+        params = await self._aprepare_call(model)
 
         response = None
         async for attempt in self._make_retry_controller():
@@ -217,7 +243,7 @@ class AsyncClient(_BaseClient):
                         output_dtype=output_dtype,
                         output_dimension=output_dimension,
                     ).model_dump(),
-                    **self._params,
+                    **params,
                 )
         if response is None:
             raise APIConnectionError("Failed to get response after all retry attempts")

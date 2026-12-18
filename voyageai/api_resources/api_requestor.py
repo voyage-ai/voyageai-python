@@ -19,6 +19,7 @@ import requests
 
 import voyageai
 from voyageai import error, util, version
+from voyageai.cloud import transport as provider_transport
 
 TIMEOUT_SECS = 600
 MAX_SESSION_LIFETIME_SECS = 180
@@ -131,9 +132,21 @@ class APIRequestor:
         self,
         key=None,
         base_url=None,
+        transport=None,
     ):
-        self.api_key = key or util.default_api_key()
-        self.base_url = base_url or util.get_default_base_url(self.api_key)
+        # A provider transport (voyageai.cloud) re-targets, signs and translates
+        # the request; it never needs, nor receives, a Voyage API key.
+        self.transport = transport
+        if transport is not None:
+            self.api_key = provider_transport.PROVIDER_CALL_API_KEY
+            self.base_url = transport.base_url
+        else:
+            self.api_key = key or util.default_api_key()
+            self.base_url = base_url or util.get_default_base_url(self.api_key)
+
+    @property
+    def _target(self) -> str:
+        return "provider" if self.transport is not None else "Voyage API"
 
     def request(
         self,
@@ -277,6 +290,11 @@ class APIRequestor:
         files,
         request_id: Optional[str],
     ) -> Tuple[str, Dict[str, str], Optional[bytes]]:
+        if self.transport is not None:
+            return self._prepare_provider_request(
+                url, supplied_headers, method, params, files, request_id
+            )
+
         abs_url = "%s%s" % (self.base_url, url)
         headers = self._validate_headers(supplied_headers)
 
@@ -302,6 +320,32 @@ class APIRequestor:
         util.log_debug("Request to Voyage API", method=method, path=abs_url)
         util.log_debug("Post details", data=data)
 
+        return abs_url, headers, data
+
+    def _prepare_provider_request(
+        self,
+        url,
+        supplied_headers,
+        method,
+        params,
+        files,
+        request_id: Optional[str],
+    ) -> Tuple[str, Dict[str, str], Optional[bytes]]:
+        """Build the request for the provider transport: the Voyage API headers
+        (filtered as usual, minus Authorization), the adapted JSON body, and the
+        signature, applied last."""
+        if method != "post" or files:
+            raise error.APIConnectionError(
+                "Provider requests must be JSON POSTs. This may indicate a bug in the "
+                "VoyageAI bindings."
+            )
+        headers = self.request_headers(method, self._validate_headers(supplied_headers), request_id)
+        abs_url, headers, data = provider_transport.prepare_request(
+            self.transport, url, params, headers
+        )
+        # Never log the signed headers.
+        util.log_debug("Request to provider", method=method, path=abs_url)
+        util.log_debug("Post details", data=data)
         return abs_url, headers, data
 
     def request_raw(
@@ -345,7 +389,7 @@ class APIRequestor:
         except requests.exceptions.RequestException as e:
             raise error.APIConnectionError("Error communicating with VoyageAI: {}".format(e)) from e
         util.log_debug(
-            "Voyage API response",
+            "%s response" % self._target,
             path=abs_url,
             response_code=result.status_code,
             processing_ms=result.headers.get("Voyage-Processing-Ms"),
@@ -400,7 +444,7 @@ class APIRequestor:
         try:
             result = await session.request(**request_kwargs)
             util.log_info(
-                "Voyage API response",
+                "%s response" % self._target,
                 path=abs_url,
                 response_code=result.status,
                 processing_ms=result.headers.get("Voyage-Processing-Ms"),
@@ -419,10 +463,15 @@ class APIRequestor:
         """Returns the response(s) and a bool indicating whether it is a stream."""
 
         return self._interpret_response_line(
-            result.content.decode("utf-8"),
-            result.status_code,
-            result.headers,
+            *self._translate(result.content.decode("utf-8"), result.status_code, result.headers)
         )
+
+    def _translate(self, rbody: str, rcode: int, rheaders):
+        """Re-express a provider response as a Voyage API response (identity
+        without a transport)."""
+        if self.transport is None:
+            return rbody, rcode, rheaders
+        return provider_transport.translate_response(self.transport, rbody, rcode, rheaders)
 
     async def _interpret_async_response(self, result: aiohttp.ClientResponse) -> VoyageHttpResponse:
         """Returns the response(s) and a bool indicating whether it is a stream."""
@@ -433,9 +482,7 @@ class APIRequestor:
         except aiohttp.ClientError as e:
             util.log_warn(e, body=result.content)
         return self._interpret_response_line(
-            (await result.read()).decode("utf-8"),
-            result.status,
-            result.headers,
+            *self._translate((await result.read()).decode("utf-8"), result.status, result.headers)
         )
 
     def _interpret_response_line(self, rbody: str, rcode: int, rheaders) -> VoyageHttpResponse:
@@ -445,14 +492,14 @@ class APIRequestor:
 
         if rcode == 500:
             raise error.ServerError(
-                "The server failed to process the request.",
+                self._server_error_message("The server failed to process the request.", rbody),
                 rbody,
                 rcode,
                 headers=rheaders,
             )
         elif rcode in [502, 503, 504]:
             raise error.ServiceUnavailableError(
-                "The server is overloaded or not ready yet.",
+                self._server_error_message("The server is overloaded or not ready yet.", rbody),
                 rbody,
                 rcode,
                 headers=rheaders,
@@ -472,6 +519,16 @@ class APIRequestor:
             raise self.handle_error_response(rbody, rcode, resp.data, rheaders)
         return resp
 
+    def _server_error_message(self, default: str, rbody: str) -> str:
+        """The provider's error detail (it names the endpoint), else ``default``."""
+        if self.transport is None:
+            return default
+        try:
+            detail = json.loads(rbody).get("detail")
+        except (JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError):
+            return default
+        return detail if isinstance(detail, str) and detail else default
+
     def handle_error_response(self, rbody, rcode, resp, rheaders):
         try:
             error_message = resp["detail"]
@@ -484,7 +541,7 @@ class APIRequestor:
             )
 
         util.log_info(
-            "Voyage API error received",
+            "%s error received" % self._target,
             error_message=error_message,
         )
 
