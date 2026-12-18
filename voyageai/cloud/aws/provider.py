@@ -109,11 +109,32 @@ class SageMakerProvider:
         )
         self._deps_loader = _deps_loader or load_aws_deps
         self._product_map = PRODUCT_MAP if _product_map is None else _product_map
+        self._reset_runtime()
+
+    def _reset_runtime(self) -> None:
+        """The state built on first use: never copied, always rebuilt."""
         self._lock = threading.Lock()
         self._deps: Optional[AwsDeps] = None
         self._resolved_config: Optional[SageMakerConfig] = None
         self._resolver: Optional[SageMakerEndpointResolver] = None
         self._auth: Optional[_SigV4Auth] = None
+
+    def __getstate__(self) -> Dict[str, object]:
+        # Pickling and deep-copying keep a client usable in worker processes
+        # (multiprocessing, Ray, LlamaIndex num_workers): only the parsed options
+        # travel; the lock, botocore session, resolver and signer are rebuilt on
+        # first use by the copy.
+        return {
+            "config": self.__config,
+            "deps_loader": self._deps_loader,
+            "product_map": self._product_map,
+        }
+
+    def __setstate__(self, state: Dict[str, object]) -> None:
+        self.__config = state["config"]
+        self._deps_loader = state["deps_loader"]
+        self._product_map = state["product_map"]
+        self._reset_runtime()
 
     def __repr__(self) -> str:
         return f"SageMakerProvider(region={self.__config.region!r})"

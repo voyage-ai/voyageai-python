@@ -185,3 +185,35 @@ def test_profile_region(tmp_path, monkeypatch):
     assert deps.resolve_region(parse_sagemaker_options({}, profile_name="dev")) == "eu-north-1"
     monkeypatch.setenv("AWS_PROFILE", "dev")
     assert deps.resolve_region(parse_sagemaker_options({})) == "eu-north-1"
+
+
+def test_clients_with_a_provider_pickle_and_deepcopy_and_keep_working(http):
+    import copy
+    import pickle
+
+    http.respond(200, EMBED_RESPONSE)
+    client = voyageai.SageMakerClient(
+        region="us-east-1", endpoint_map={"voyage-4-lite": "my-ep"}, **STATIC
+    )
+    client.embed(["x"], model="voyage-4-lite")  # builds the session, resolver, signer
+
+    for clone in (pickle.loads(pickle.dumps(client)), copy.deepcopy(client)):
+        assert clone.provider is not client.provider
+        clone.embed(["x"], model="voyage-4-lite")
+        assert http.requests[-1].url.endswith("/endpoints/my-ep/invocations")
+        assert (
+            http.requests[-1]
+            .headers["Authorization"]
+            .startswith("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/")
+        )
+
+
+def test_clients_with_an_environment_provider_pickle(monkeypatch):
+    import pickle
+
+    monkeypatch.setenv("VOYAGE_CLOUD_PROVIDER", "aws")
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    clone = pickle.loads(pickle.dumps(voyageai.Client(api_key="pa-key")))
+
+    assert "eu-west-1" in repr(clone.provider)
+    assert clone._provider_from_environment  # still never falls back
