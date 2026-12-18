@@ -21,8 +21,9 @@ jobs:
   # Keyless unit tests without local dependencies.
   #
   # Runs the hermetic, offline suite (no VOYAGE_API_KEY, no local extras, no
-  # network): mock unit tests, import-order, and the import-error path that
-  # only triggers when local deps are absent. Makes zero API/network calls, so
+  # network): mock unit tests, import-order, the cloud provider tests (fake
+  # HTTP and AWS; the aws extra only for botocore's signer and stubs), and the
+  # import-error path that only triggers when local deps are absent. Makes zero API/network calls, so
   # it is fork-safe and feeds the required "Tests" bridge.
   #
   # test_video_utils.py is intentionally excluded: its e2e leg calls
@@ -44,8 +45,8 @@ jobs:
     - uses: ./.github/actions/setup-and-test
       with:
         python-version: ${{ matrix.python-version }}
-        extras: video
-        pytest-args: tests/test_unit.py tests/test_import_order.py tests/test_client_local.py tests/test_client_local_async.py -v
+        extras: video aws
+        pytest-args: tests/test_unit.py tests/test_import_order.py tests/test_client_local.py tests/test_client_local_async.py tests/cloud -v
 
   # Advisory: same keyless suite on newer Python versions not in the required
   # set. Red on failure (visible), but not a "Tests" bridge dependency, so a
@@ -62,8 +63,8 @@ jobs:
     - uses: ./.github/actions/setup-and-test
       with:
         python-version: ${{ matrix.python-version }}
-        extras: video
-        pytest-args: tests/test_unit.py tests/test_import_order.py tests/test_client_local.py tests/test_client_local_async.py -v
+        extras: video aws
+        pytest-args: tests/test_unit.py tests/test_import_order.py tests/test_client_local.py tests/test_client_local_async.py tests/cloud -v
 
   # Local model tests with local dependencies but no API key. Fork-safe; feeds
   # the required "Tests" bridge. Required set (3.9-3.12) only.
@@ -129,7 +130,7 @@ jobs:
     - uses: ./.github/actions/setup-and-test
       with:
         python-version: ${{ matrix.python-version }}
-        extras: video local
+        extras: video local aws
         install-openblas: "true"
         cache-hf: "true"
         pytest-args: --cov=voyageai --cov-report=term-missing --cov-report=xml:coverage.xml

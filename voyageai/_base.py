@@ -2,15 +2,20 @@ import base64
 import functools
 import io
 import json
+import time
 import warnings
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Union
 
 import PIL.Image
 from huggingface_hub import hf_hub_download
 
 import voyageai
-from voyageai.error import AuthenticationError, InvalidRequestError
+from voyageai.cloud.deadline import RESOLUTION_TIMEOUT_MESSAGE, call_with_deadline
+from voyageai.cloud.env_provider import environment_provider
+from voyageai.cloud.providers import Provider, ProviderResolutionError, Transport
+from voyageai.error import AuthenticationError, InvalidRequestError, Timeout
+from voyageai.local.helpers import is_local_model
 from voyageai.object import EmbeddingsObject, RerankingObject
 from voyageai.object.contextualized_embeddings import ContextualizedEmbeddingsObject
 from voyageai.object.multimodal_embeddings import (
@@ -62,10 +67,14 @@ class _BaseClient(ABC):
     """Voyage AI Client
 
     Args:
-        api_key (str): Your API key (optional for local models).
+        api_key (str): Your API key (optional for local models and provider calls).
         max_retries (int): Maximum number of retries if API call fails.
         timeout (float): Timeout in seconds.
         base_url (str): Base URL for the API endpoint.
+        provider (voyageai.cloud.Provider): Keyword-only. A cloud provider (e.g.
+            ``voyageai.cloud.SageMakerProvider``) that routes calls to another
+            backend. Defaults to the provider named by ``VOYAGE_CLOUD_PROVIDER``,
+            and without it every call goes to the Voyage API.
     """
 
     def __init__(
@@ -74,6 +83,8 @@ class _BaseClient(ABC):
         max_retries: int = 0,
         timeout: Optional[float] = None,
         base_url: Optional[str] = None,
+        *,
+        provider: Optional[Provider] = None,
     ) -> None:
         # API key is optional - allow None for local-only usage
         try:
@@ -93,12 +104,28 @@ class _BaseClient(ABC):
             base_url = base_url or get_default_base_url(self.api_key)
 
         self._metadata_headers = _build_metadata_headers()
+        self._timeout = timeout
         self._params = {
             "api_key": self.api_key,
             "request_timeout": timeout,
             "base_url": base_url,
             "headers": self._metadata_headers,
         }
+
+        # A provider passed in code wins over VOYAGE_CLOUD_PROVIDER. Clients built
+        # from the same environment share one provider instance.
+        self._provider: Optional[Provider] = (
+            provider if provider is not None else environment_provider()
+        )
+        # A provider chosen by the environment never falls back to the Voyage API.
+        self._provider_from_environment = provider is None and self._provider is not None
+        self._provider_fallback_warned: Set[str] = set()
+
+    @property
+    def provider(self) -> Optional[Provider]:
+        """The cloud provider this client routes calls to, or ``None`` when every
+        call goes to the Voyage API."""
+        return self._provider
 
     @staticmethod
     def _validate_wrapper_field(field: str, value: str) -> str:
@@ -143,6 +170,70 @@ class _BaseClient(ABC):
                 "Set your API key via the VOYAGE_API_KEY environment variable or "
                 "pass it to the client (api_key=...)."
             )
+
+    def _fallback_or_raise(self, model: str, error: ProviderResolutionError) -> None:
+        """Decide what a provider resolution failure becomes.
+
+        A provider chosen by ``VOYAGE_CLOUD_PROVIDER`` never falls back: the
+        input must stay in the chosen cloud, and integrations that require an
+        API key would otherwise send it to the hosted API (or fail with a
+        misleading 401 for a placeholder key). A provider passed in code falls
+        back to the Voyage API, warned once per model, when a Voyage API key is
+        configured; without one the resolution error explains more than the
+        fallback's missing-key error would.
+        """
+        if self._provider_from_environment or not self.api_key:
+            raise error
+        if model not in self._provider_fallback_warned:
+            self._provider_fallback_warned.add(model)
+            name = getattr(self._provider, "name", type(self._provider).__name__)
+            warnings.warn(
+                f"Model '{model}' could not be routed to provider '{name}' "
+                f"({error.user_message}); falling back to the Voyage API.",
+                stacklevel=4,
+            )
+        return None
+
+    def _route(self, model: str) -> Optional[Transport]:
+        """``None``: the Voyage API. A Transport: the provider. Raises when
+        neither may serve the model. Local models never reach a provider."""
+        if self._provider is None or is_local_model(model):
+            return None
+        provider = self._provider
+        try:
+            return call_with_deadline(lambda: provider.resolve(model), self._timeout)
+        except ProviderResolutionError as e:
+            return self._fallback_or_raise(model, e)
+
+    def _call_params(self, transport: Optional[Transport], elapsed: float) -> Dict[str, Any]:
+        """Request parameters for one call, after routing took ``elapsed`` seconds.
+
+        Voyage API calls need an API key; provider calls need none and never
+        receive it. Routing consumes the timeout budget of the request, as in
+        the TypeScript SDK.
+        """
+        if transport is None:
+            self._require_api_key()
+        if self._provider is None:
+            return self._params
+        params = dict(self._params)
+        if self._timeout is not None:
+            remaining = self._timeout - elapsed
+            if remaining <= 0:
+                raise Timeout(RESOLUTION_TIMEOUT_MESSAGE)
+            params["request_timeout"] = remaining
+        if transport is not None:
+            params.pop("api_key", None)
+            params.pop("base_url", None)
+            params["transport"] = transport
+        return params
+
+    def _prepare_call(self, model: str) -> Dict[str, Any]:
+        """Route ``model`` and return the request parameters of the call. Runs
+        before input validation, so a misrouted call fails early."""
+        start = time.monotonic()
+        transport = self._route(model)
+        return self._call_params(transport, time.monotonic() - start)
 
     @abstractmethod
     def embed(

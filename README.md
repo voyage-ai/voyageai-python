@@ -43,4 +43,58 @@ batch limit). `int8`/`uint8` output dtypes are the one exception — they requir
 fixed calibration ranges we don't ship locally yet and raise `NotImplementedError`;
 use `float`/`float32` or `binary`/`ubinary` instead.
 
+## AWS SageMaker
+
+Voyage models deployed from the AWS Marketplace to SageMaker real-time endpoints
+are reached through the same client. Install the optional extra, which adds
+`botocore`:
+
+```bash
+pip install "voyageai[aws]"
+```
+
+Set `VOYAGE_CLOUD_PROVIDER=aws` to route requests from `voyageai.Client` and
+`voyageai.AsyncClient` to SageMaker, including requests from integrations that
+construct the client themselves (LangChain, LlamaIndex, ...). No code change is
+needed:
+
+```bash
+VOYAGE_CLOUD_PROVIDER=aws AWS_REGION=us-east-1 python app.py
+```
+
+Set `AWS_REGION` or `AWS_DEFAULT_REGION`, or configure the region in your AWS
+profile. The provider uses the standard AWS credential chain (including
+`AWS_PROFILE`) and discovers in-service endpoints. Discovery uses
+`sagemaker:ListEndpoints`, `DescribeEndpoint`, `DescribeEndpointConfig`,
+`DescribeModel`, `DescribeModelPackage`, and `ListTags`. Inference uses
+`sagemaker:InvokeEndpoint`. No Voyage API key is needed for SageMaker calls, and
+none is ever sent to AWS.
+
+For applications that configure the provider in code, `endpoint_map` lets you
+invoke a known endpoint with only `sagemaker:InvokeEndpoint` permission for that
+model:
+
+```python
+import voyageai
+
+vo = voyageai.SageMakerClient(
+    region="us-east-1",
+    endpoint_map={"voyage-3.5": "my-voyage-endpoint"},
+)
+result = vo.embed(["hello"], model="voyage-3.5")
+```
+
+`voyageai.AsyncSageMakerClient` is the async counterpart, and any client accepts
+a provider directly: `voyageai.Client(provider=voyageai.cloud.SageMakerProvider(region="us-east-1"))`.
+Discovery results are cached per model for five minutes
+(`discovery_cache_ttl_in_seconds`).
+
+With `VOYAGE_CLOUD_PROVIDER` set, a model the provider cannot serve (no endpoint,
+an ambiguous match, or an AWS discovery permission error) fails with a
+`ProviderResolutionError`; the input is never sent to the hosted Voyage API, even
+if a Voyage API key is configured. A provider passed in code (`SageMakerClient`,
+or the `provider` argument) falls back to the Voyage API with a warning in that
+case when a non-empty Voyage API key is configured; for SageMaker-only routing
+there, leave the `api_key` argument and `VOYAGE_API_KEY` unset.
+
 ### [Voyage AI Official Documentation](https://docs.voyageai.com)
