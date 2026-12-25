@@ -19,7 +19,7 @@ aiolimiter = "*"
 pillow = "*"
 pydantic = ">=2.7.4"
 tokenizers = ">=0.14.0"
-langchain-text-splitters = ">=0.3.8"
+fast-text-splitter = ">=0.3.1"
 ffmpeg-python = {version = "*", optional = true}
 sentence-transformers = {version = ">=5.5.0", optional = true, python = ">=3.10"}
 torch = {version = ">=2.9.0", optional = true, python = ">=3.10"}
@@ -44,6 +44,8 @@ local = ["sentence-transformers", "torch", "transformers", "scipy"]
 pytest = "^7.4.2"
 pytest-asyncio = "^0.21.1"
 pytest-cov = ">=4.0"
+# Only to check that default_chunk_fn still gives the same chunks.
+langchain-text-splitters = ">=0.3.8"
 ruff = "^0.6.0"
 
 [tool.ruff]
