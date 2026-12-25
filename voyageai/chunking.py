@@ -1,7 +1,7 @@
 from itertools import chain
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from fast_text_splitter import RecursiveSplitter
 
 DEFAULT_CHUNK_SIZE = 2048
 SEPARATORS = [
@@ -88,9 +88,10 @@ def validate_and_normalize_contextualized_inputs(
 
 def default_chunk_fn(chunk_size: int = DEFAULT_CHUNK_SIZE) -> Callable[[str], List[str]]:
     """
-    Simple wrapper for LangChain RecursiveCharacterTextSplitter.
+    Split text recursively on SEPARATORS, with the same chunks as LangChain's
+    RecursiveCharacterTextSplitter.
     """
-    splitter = RecursiveCharacterTextSplitter(
+    splitter = RecursiveSplitter(
         separators=SEPARATORS,
         keep_separator="end",
         strip_whitespace=False,
@@ -98,8 +99,4 @@ def default_chunk_fn(chunk_size: int = DEFAULT_CHUNK_SIZE) -> Callable[[str], Li
         chunk_overlap=0,
     )
 
-    def split(text: str) -> List[str]:
-        chunks = splitter.create_documents([text])
-        return [chunk.page_content for chunk in chunks]
-
-    return split
+    return splitter.split_text
