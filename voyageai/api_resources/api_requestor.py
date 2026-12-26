@@ -425,15 +425,15 @@ class APIRequestor:
         )
 
     async def _interpret_async_response(self, result: aiohttp.ClientResponse) -> VoyageHttpResponse:
-        """Returns the response(s) and a bool indicating whether it is a stream."""
+        """Read and interpret the response body, translating transport errors."""
         try:
-            await result.read()
+            body = await result.read()
         except (aiohttp.ServerTimeoutError, asyncio.TimeoutError) as e:
             raise error.Timeout("Request timed out") from e
         except aiohttp.ClientError as e:
-            util.log_warn(e, body=result.content)
+            raise error.APIConnectionError("Error communicating with Voyage") from e
         return self._interpret_response_line(
-            (await result.read()).decode("utf-8"),
+            body.decode("utf-8"),
             result.status,
             result.headers,
         )
