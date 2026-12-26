@@ -4,13 +4,15 @@ These tests do NOT call the Voyage API — they mock external dependencies
 and exercise pure logic, error handling, and edge cases.
 """
 
+import asyncio
 import copy
 import json
 import logging
 import pickle
 import shutil
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import numpy as np
 import pytest
 import requests
@@ -455,6 +457,37 @@ class TestVoyageHttpResponse:
 class TestAPIRequestorErrorHandling:
     def setup_method(self):
         self.requestor = APIRequestor(key="test-key")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("read_error", "expected"),
+        [
+            (aiohttp.ClientPayloadError("truncated response"), error.APIConnectionError),
+            (aiohttp.ServerTimeoutError(), error.Timeout),
+            (asyncio.CancelledError(), asyncio.CancelledError),
+        ],
+    )
+    async def test_async_response_read_failure(self, read_error, expected):
+        response = MagicMock()
+        response.read = AsyncMock(side_effect=read_error)
+        with patch.object(self.requestor, "arequest_raw", return_value=response):
+            with pytest.raises(expected) as exc:
+                await self.requestor.arequest("POST", "/embeddings")
+
+        if expected is not asyncio.CancelledError:
+            assert exc.value.__cause__ is read_error
+        response.read.assert_awaited_once_with()
+        response.release.assert_called_once_with()
+
+    @pytest.mark.asyncio
+    async def test_async_response_reads_body_once(self):
+        response = MagicMock(status=200, headers={"Content-Type": "application/json"})
+        response.read = AsyncMock(return_value=b'{"data": [1, 2]}')
+
+        result = await self.requestor._interpret_async_response(response)
+
+        assert result.data == {"data": [1, 2]}
+        response.read.assert_awaited_once_with()
 
     def test_interpret_response_line_204(self):
         resp = self.requestor._interpret_response_line("", 204, {})
