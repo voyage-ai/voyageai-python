@@ -133,7 +133,9 @@ class APIRequestor:
         base_url=None,
     ):
         self.api_key = key or util.default_api_key()
-        self.base_url = base_url or util.get_default_base_url(self.api_key)
+        # class_url() paths start with "/", so a trailing slash on a
+        # user-supplied base_url would produce ".../v1//embeddings".
+        self.base_url = (base_url or util.get_default_base_url(self.api_key)).rstrip("/")
 
     def request(
         self,
