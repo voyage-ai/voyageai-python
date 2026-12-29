@@ -369,6 +369,14 @@ class TestApiRequestorHelpers:
         result = _build_api_url("https://api.example.com/v1/embed?a=1", "b=2")
         assert result == "https://api.example.com/v1/embed?a=1&b=2"
 
+    def test_base_url_trailing_slash_is_normalized(self):
+        requestor = APIRequestor(key="pa-test", base_url="https://api.voyageai.com/v1/")
+        assert requestor.base_url == "https://api.voyageai.com/v1"
+        abs_url, _, _ = requestor._prepare_request_raw(
+            "/embeddings", None, "post", {"model": "voyage-3"}, None, None
+        )
+        assert abs_url == "https://api.voyageai.com/v1/embeddings"
+
     def test_requests_proxies_none(self):
         assert _requests_proxies_arg(None) is None
 
