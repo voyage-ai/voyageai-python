@@ -509,6 +509,19 @@ class TestAPIRequestorErrorHandling:
         )
         assert isinstance(e, error.MalformedRequestError)
 
+    @pytest.mark.parametrize(
+        "detail",
+        [[{"loc": ["body", "input", 0], "msg": "Invalid input"}], {"msg": "Invalid input"}],
+    )
+    def test_structured_422_detail_without_request_id(self, detail):
+        body = json.dumps({"detail": detail})
+        with pytest.raises(error.MalformedRequestError) as exc:
+            self.requestor._interpret_response_line(body, 422, {})
+
+        assert "Invalid input" in str(exc.value)
+        assert exc.value.user_message == detail
+        assert exc.value.json_body == {"detail": detail}
+
     def test_handle_error_response_429(self):
         e = self.requestor.handle_error_response(
             '{"detail":"rate limit"}', 429, {"detail": "rate limit"}, {}
