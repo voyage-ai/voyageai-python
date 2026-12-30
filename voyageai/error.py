@@ -30,7 +30,7 @@ class VoyageError(Exception):
         if self.request_id is not None:
             return "Request {0}: {1}".format(self.request_id, msg)
         else:
-            return msg
+            return str(msg)
 
     # Returns the underlying `Exception` (base class) message, which is usually
     # the raw message returned by OpenAI's API. This was previously available
