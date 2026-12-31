@@ -5,6 +5,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 import PIL.Image
 import PIL.ImageFile
+import PIL.ImageOps
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from voyageai import error
@@ -270,7 +271,12 @@ class MultimodalInputRequest(BaseModel):
         :return: A Base64-encoded data URI string.
         """
         buffered = BytesIO()
-        image.convert("RGB").save(buffered, format=target_format, **conversion_kwargs)
+        # Apply EXIF orientation before re-encoding: the saved image carries
+        # no EXIF tag, so without this a phone photo whose pixels are stored
+        # rotated would be embedded sideways.
+        PIL.ImageOps.exif_transpose(image).convert("RGB").save(
+            buffered, format=target_format, **conversion_kwargs
+        )
         img_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
         return f"data:{target_mime_type};base64,{img_base64}"
 
