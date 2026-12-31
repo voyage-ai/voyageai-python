@@ -1025,3 +1025,56 @@ class TestBaseClientConfig:
             with pytest.warns(match="Failed to load"):
                 with pytest.raises(HfHubHTTPError):
                     _get_client_config("nonexistent-model-xyz-12345")
+
+
+# ---------------------------------------------------------------------------
+# voyageai.object.multimodal_embeddings image encoding
+# ---------------------------------------------------------------------------
+
+
+class TestMultimodalImageEncoding:
+    @staticmethod
+    def _decode(uri):
+        import base64
+        import io
+
+        import PIL.Image
+
+        return PIL.Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1])))
+
+    def test_image_to_base64_applies_exif_orientation(self):
+        import io
+
+        import PIL.Image
+        from voyageai.object.multimodal_embeddings import MultimodalInputRequest
+
+        # 40x20 stored pixels, left half red / right half blue, EXIF
+        # orientation 6 (display rotated 90 degrees clockwise).
+        image = PIL.Image.new("RGB", (40, 20), (0, 0, 255))
+        for x in range(20):
+            for y in range(20):
+                image.putpixel((x, y), (255, 0, 0))
+        exif = PIL.Image.Exif()
+        exif[274] = 6  # Orientation
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", exif=exif)
+        buffer.seek(0)
+        opened = PIL.Image.open(buffer)
+
+        uri = MultimodalInputRequest._image_to_base64(opened, conversion_kwargs={"lossless": True})
+        encoded = self._decode(uri)
+
+        # The re-encoded image carries no EXIF tag, so the orientation must
+        # be baked into the pixels: 20x40, red on top, blue below.
+        assert encoded.size == (20, 40)
+        assert encoded.getpixel((10, 5))[0] > 200
+        assert encoded.getpixel((10, 35))[2] > 200
+
+    def test_image_to_base64_without_exif_unchanged(self):
+        import PIL.Image
+        from voyageai.object.multimodal_embeddings import MultimodalInputRequest
+
+        image = PIL.Image.new("RGB", (40, 20), (255, 0, 0))
+        uri = MultimodalInputRequest._image_to_base64(image, conversion_kwargs={"lossless": True})
+        encoded = self._decode(uri)
+        assert encoded.size == (40, 20)
