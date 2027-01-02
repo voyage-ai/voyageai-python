@@ -515,6 +515,31 @@ class TestAPIRequestorErrorHandling:
         )
         assert isinstance(e, error.RateLimitError)
 
+    @pytest.mark.parametrize(
+        ("body", "content_type"),
+        [
+            ("", "application/json"),
+            ("Too many requests", "text/plain"),
+            ("<html>Too many requests</html>", "text/html"),
+            ('{"message":"throttled"}', "application/json"),
+        ],
+    )
+    def test_gateway_429_is_still_retryable(self, body, content_type):
+        headers = {"Content-Type": content_type, "request-id": "req-1", "retry-after": "5"}
+        with pytest.raises(error.RateLimitError) as exc:
+            self.requestor._interpret_response_line(body, 429, headers)
+
+        assert exc.value.http_status == 429
+        assert exc.value.http_body == body
+        assert exc.value.headers == headers
+        assert exc.value.request_id == "req-1"
+
+    def test_429_preserves_api_detail(self):
+        body = '{"detail":"quota exceeded"}'
+        with pytest.raises(error.RateLimitError, match="quota exceeded") as exc:
+            self.requestor._interpret_response_line(body, 429, {})
+        assert exc.value.json_body == {"detail": "quota exceeded"}
+
     def test_handle_error_response_other_4xx(self):
         e = self.requestor.handle_error_response('{"detail":"other"}', 418, {"detail": "other"}, {})
         assert isinstance(e, error.APIError)
