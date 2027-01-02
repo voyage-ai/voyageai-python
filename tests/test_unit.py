@@ -737,6 +737,35 @@ class TestVideoUtilsHelpers:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_rerank_uses_the_documents_sent_with_the_request(is_async):
+    documents = ["first", "second"]
+
+    def respond(**kwargs):
+        assert kwargs["documents"] == ["first", "second"]
+        # The caller reuses its buffer after the request has been sent.
+        documents[:] = ["next", "batch"]
+        return convert_to_voyage_response(
+            {
+                "data": [{"index": 1, "relevance_score": 0.9}],
+                "usage": {"total_tokens": 5},
+            }
+        )
+
+    with patch.object(voyageai.Reranking, "acreate" if is_async else "create", side_effect=respond):
+        if is_async:
+            client = voyageai.AsyncClient(api_key="test-key")
+            result = await client.rerank("query", documents, model="rerank-2")
+        else:
+            client = voyageai.Client(api_key="test-key")
+            result = client.rerank("query", documents, model="rerank-2")
+
+    assert result.results[0].index == 1
+    assert result.results[0].document == "second"
+    assert documents == ["next", "batch"]
+
+
 class TestBaseClient:
     def test_client_init_with_key(self):
         c = voyageai.Client(api_key="test-key-abc")
