@@ -463,9 +463,12 @@ class APIRequestor:
             else:
                 data = json.loads(rbody)
         except (JSONDecodeError, UnicodeDecodeError) as e:
-            raise error.APIError(
-                f"HTTP code {rcode} from API ({rbody})", rbody, rcode, headers=rheaders
-            ) from e
+            if rcode != 429:
+                raise error.APIError(
+                    f"HTTP code {rcode} from API ({rbody})", rbody, rcode, headers=rheaders
+                ) from e
+            # A gateway may throttle requests with an empty or non-JSON body.
+            data = None
 
         resp = VoyageHttpResponse(data, rheaders)
         if 400 <= rcode < 500:
@@ -476,6 +479,8 @@ class APIRequestor:
         try:
             error_message = resp["detail"]
         except (KeyError, TypeError):
+            if rcode == 429:
+                return error.RateLimitError("Too many requests", rbody, rcode, resp, rheaders)
             raise error.APIError(
                 "Invalid response object from API: %r (HTTP response code was %d)" % (rbody, rcode),
                 rbody,
