@@ -174,6 +174,8 @@ class Client(_BaseClient):
     ) -> RerankingObject:
         self._require_api_key()
 
+        # Retries and response indices must refer to the same documents.
+        documents = list(documents)
         response = None
         for attempt in self._make_retry_controller():
             with attempt:
